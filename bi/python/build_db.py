@@ -5,7 +5,7 @@ Usage:
 
 Input: a CSV export of the "Postings dataset" tab (File -> Download -> CSV in Google Sheets,
 or the export used in this repo). Output: jobs.db, out/<metric>.csv, out/dashboard.html (full) and out/dashboard_public.html
-(market view without personal application data).
+(market view without personal application data), out/weekly_report.txt (weekly to-do report).
 The script exits with code 1 if any data-quality test fails.
 """
 import base64
@@ -81,6 +81,22 @@ def run_metrics(con):
     return results
 
 
+def weekly_report(con):
+    """Print the weekly report (sql/05_weekly_report.sql) and save it to out/weekly_report.txt."""
+    lines = []
+    for name, query in split_blocks((SQL / "05_weekly_report.sql").read_text(), "report"):
+        cur = con.execute(query)
+        cols = [d[0] for d in cur.description]
+        rows = [["" if v is None else str(v) for v in r] for r in cur.fetchall()]
+        widths = [max(len(c), *(len(r[i]) for r in rows)) if rows else len(c) for i, c in enumerate(cols)]
+        lines += ["", f"== {name}"]
+        lines.append("  ".join(c.ljust(w) for c, w in zip(cols, widths)))
+        lines += ["  ".join(v.ljust(w) for v, w in zip(r, widths)) for r in rows] or ["(nothing)"]
+    text = "\n".join(lines)
+    print(text)
+    (OUT / "weekly_report.txt").write_text(text + "\n", encoding="utf-8")
+
+
 def bar_png(labels, values, title, color="#3b6ea5"):
     fig, ax = plt.subplots(figsize=(6, 0.45 * len(labels) + 1))
     ax.barh(labels[::-1], values[::-1], color=color)
@@ -136,6 +152,7 @@ def main():
     print("Data-quality tests:")
     failed = run_tests(con)
     results = run_metrics(con)
+    weekly_report(con)
     dashboard(results, failed)
     dashboard(results, failed, public=True)  # market view only, no personal application data
     con.commit()
