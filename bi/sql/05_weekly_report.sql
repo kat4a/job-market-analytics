@@ -14,7 +14,7 @@ ORDER BY new_postings DESC;
 SELECT company, title, city,
        CAST(posted_days_ago + julianday('now') - julianday(date_seen) AS INTEGER) AS age_now_days
 FROM postings
-WHERE priority LIKE 'A%' AND applied = 0
+WHERE priority LIKE 'A%' AND applied = 0 AND COALESCE(status, '') NOT IN ('Dropped', 'Closed')
 ORDER BY age_now_days IS NULL, age_now_days;  -- unknown age last
 
 -- report: Follow up: applied 14+ days ago, no response yet
@@ -28,6 +28,7 @@ ORDER BY days_waiting DESC;
 -- report: Funnel with conversion rates
 SELECT COUNT(*)                                    AS seen,
        SUM(COALESCE(priority, '') LIKE 'A%')       AS priority_a,
+       SUM(shortlisted)                            AS shortlisted,
        SUM(applied)                                AS applied,
        SUM(response IS NOT NULL)                   AS responses,
        ROUND(100.0 * SUM(response IS NOT NULL) / NULLIF(SUM(applied), 0), 1) AS pct_response
