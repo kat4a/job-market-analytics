@@ -19,3 +19,13 @@ CREATE TABLE postings_raw (
     response             TEXT,
     tailoring_level      TEXT
 );
+
+-- Applications tab (the shortlist and its status), loaded as-is. Linked to postings by job_id.
+DROP TABLE IF EXISTS applications_raw;
+CREATE TABLE applications_raw (
+    app_job_id        TEXT,
+    app_company       TEXT,
+    app_role          TEXT,
+    app_status        TEXT,
+    app_date_applied  TEXT
+);
