@@ -114,7 +114,7 @@ function callClaude_(text) {
     },
     payload: JSON.stringify({
       model: MODEL,
-      max_tokens: 1500,
+      max_tokens: 3000,
       system: SYSTEM_PROMPT,
       messages: [{ role: 'user', content: 'Job posting:\n\n' + text.slice(0, 20000) }]
     }),
