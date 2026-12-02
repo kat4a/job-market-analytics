@@ -35,3 +35,16 @@ SELECT job_id FROM postings WHERE applied = 1 AND tailoring_level IS NULL;
 -- test: posting age could be parsed whenever LinkedIn showed one
 SELECT job_id, posted_ago_when_seen FROM postings_raw p JOIN postings c USING (job_id)
 WHERE TRIM(COALESCE(p.posted_ago_when_seen, '')) <> '' AND c.posted_days_ago IS NULL;
+
+-- test: Applications status uses the dropdown values
+SELECT app_job_id, app_company, app_status FROM applications_raw
+WHERE app_status NOT IN ('To apply', 'Applied', 'Screening', 'Technical interview', 'Final interview',
+                         'Offer', 'Rejected', 'No response', 'Dropped', 'Closed');
+
+-- test: every shortlisted job_id exists in the postings dataset (catches typos and rows written to the wrong place)
+SELECT app_job_id, app_company, app_role FROM applications_raw
+WHERE TRIM(app_job_id) <> '' AND app_job_id NOT IN (SELECT job_id FROM postings_raw);
+
+-- test: a job_id appears only once in Applications
+SELECT app_job_id, COUNT(*) AS n FROM applications_raw
+WHERE TRIM(app_job_id) <> '' GROUP BY app_job_id HAVING COUNT(*) > 1;
