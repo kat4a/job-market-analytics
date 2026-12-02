@@ -58,8 +58,19 @@ SELECT
 
     CAST(NULLIF(pay_eur_month, '') AS REAL)           AS pay_eur_month,
     NULLIF(priority, '')                              AS priority,
-    CASE WHEN applied = 'Y' THEN 1 ELSE 0 END         AS applied,
-    DATE(NULLIF(date_applied, ''))                    AS date_applied,
-    NULLIF(response, '')                              AS response,
+
+    -- Application status lives in the "Applications" tab (one place to update it);
+    -- it is joined here by job_id. Postings that are not shortlisted have no status.
+    a.app_status                                      AS status,
+    CASE WHEN a.app_job_id IS NOT NULL THEN 1 ELSE 0 END AS shortlisted,
+    CASE WHEN a.app_status IN ('Applied', 'Screening', 'Technical interview', 'Final interview',
+                               'Offer', 'Rejected', 'No response') THEN 1 ELSE 0 END AS applied,
+    -- "Date applied" is written as DD.MM.YYYY in the sheet
+    DATE(SUBSTR(a.app_date_applied, 7, 4) || '-' || SUBSTR(a.app_date_applied, 4, 2) || '-'
+         || SUBSTR(a.app_date_applied, 1, 2))          AS date_applied,
+    CASE WHEN a.app_status IN ('Screening', 'Technical interview', 'Final interview', 'Offer', 'Rejected')
+         THEN a.app_status END                        AS response,
     NULLIF(tailoring_level, '')                       AS tailoring_level
-FROM postings_raw;
+FROM postings_raw
+LEFT JOIN (SELECT * FROM applications_raw WHERE TRIM(app_job_id) <> '') a
+       ON a.app_job_id = postings_raw.job_id;
