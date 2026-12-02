@@ -28,6 +28,8 @@ COLUMNS = [
     "work_mode", "contract_type", "uni_route_mentioned", "pay_eur_month", "italian_required",
     "priority", "applied", "date_applied", "response", "tailoring_level",
 ]
+# Columns of the Applications tab export (headers as in the sheet)
+APP_COLUMNS = ["job_id", "Company", "Role", "Status", "Date applied"]
 
 
 def split_blocks(text, marker):
@@ -50,6 +52,12 @@ def load(con, csv_path):
     with open(csv_path, newline="", encoding="utf-8") as f:
         rows = [[r.get(c, "") for c in COLUMNS] for r in csv.DictReader(f)]
     con.executemany(f"INSERT INTO postings_raw VALUES ({','.join('?' * len(COLUMNS))})", rows)
+    # The Applications tab export sits next to the postings export: data/applications.csv
+    app_path = Path(csv_path).with_name("applications.csv")
+    if app_path.exists():
+        with open(app_path, newline="", encoding="utf-8") as f:
+            apps = [[r.get(c, "") for c in APP_COLUMNS] for r in csv.DictReader(f)]
+        con.executemany("INSERT INTO applications_raw VALUES (?, ?, ?, ?, ?)", apps)
     con.executescript((SQL / "02_clean.sql").read_text())
     return len(rows)
 
