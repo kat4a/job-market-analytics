@@ -4,7 +4,7 @@ A small end-to-end data project built on my own search for a data-science intern
 
 Every week new internship postings are collected, the full text of each posting is sent to an LLM (Claude API) to extract structured fields, and a summary is sent to me in Telegram. Alongside the postings I record what I did (applied or not, which CV) and what happened (response, interview, offer). The goal is to describe the market for data internships in Milan and Bologna and, once enough applications have an outcome, to model which applications get a response.
 
-**Status:** data collection and LLM extraction running since December 2026. Evaluation, dashboard and modelling are planned (see Roadmap).
+**Status:** data collection, LLM extraction and a first SQL data model with a dashboard (`bi/`) running since December 2026. Evaluation of the extraction and modelling are planned (see Roadmap).
 
 ## Pipeline
 
@@ -33,6 +33,7 @@ Google Sheet "Postings dataset" ──► Apps Script: extractNewPostings()
 |---|---|
 | `apps_script/Code.gs` | The whole pipeline: Claude API extraction, weekly statistics, Telegram messages, trigger setup |
 | `docs/data_schema.md` | Columns of the postings dataset and of the LLM extraction table |
+| `bi/` | BI layer: SQLite data model, SQL cleaning view, SQL data-quality tests, SQL metrics and an HTML dashboard ([details](bi/README.md)) |
 
 The data itself is not in this repository: it stays in a private Google Sheet because it includes my own application history.
 
@@ -43,7 +44,7 @@ For every posting the model returns one JSON object with: work mode, contract ty
 ## Roadmap
 
 1. **Evaluate the extraction.** Label a sample of postings by hand and measure, field by field, how often the model agrees, and where it fails (for example, LinkedIn shows "On-site" in the header while the posting text says nothing about work mode).
-2. **Describe the market.** Required skills, how often Italian is required, pay, curricular vs extracurricular, by role family and city. Tableau dashboard.
+2. **Describe the market.** First version done in `bi/` (SQL metrics and dashboard by role family, city, work mode and posting age). Next: required skills, Italian requirements and pay from the LLM fields; Tableau dashboard.
 3. **Model responses.** Once applications have outcomes: which posting and application features are associated with getting a response (logistic regression with honest uncertainty; the sample will be small).
 4. **Smaller fixes:** proper median for an even number of values, a synonym list to normalise skills ("Python 3" = "Python"), validation of the model's categorical values.
 
@@ -55,4 +56,4 @@ For every posting the model returns one JSON object with: work mode, contract ty
 
 ## Tools
 
-Google Sheets, Google Apps Script (JavaScript), Claude API, Telegram Bot API. Analysis and modelling will be done in R.
+Google Sheets, Google Apps Script (JavaScript), Claude API, Telegram Bot API, SQL (SQLite), Python (matplotlib). Modelling will be done in R.
