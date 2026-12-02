@@ -55,8 +55,9 @@ ORDER BY postings DESC, company;
 -- metric: funnel
 SELECT 'Seen' AS stage, COUNT(*) AS n, 1 AS ord FROM postings
 UNION ALL SELECT 'Priority A', SUM(COALESCE(priority, '') LIKE 'A%'), 2 FROM postings
-UNION ALL SELECT 'Applied', SUM(applied), 3 FROM postings
-UNION ALL SELECT 'Response', SUM(response IS NOT NULL), 4 FROM postings
+UNION ALL SELECT 'Shortlisted', SUM(shortlisted), 3 FROM postings
+UNION ALL SELECT 'Applied', SUM(applied), 4 FROM postings
+UNION ALL SELECT 'Response', SUM(response IS NOT NULL), 5 FROM postings
 ORDER BY ord;
 
 -- metric: applications_by_tailoring
