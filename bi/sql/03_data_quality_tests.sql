@@ -34,11 +34,11 @@ WHERE TRIM(COALESCE(priority, '')) <> ''
   AND (priority NOT IN ('A', 'A-', 'B+', 'B', 'B-', 'C', 'skip')
        OR (priority = 'skip' AND TRIM(COALESCE(reason, '')) = ''));
 
--- test: every posting with text has an LLM extraction
-SELECT p.job_id FROM postings_raw p LEFT JOIN llm_raw l ON l.job_id = p.job_id WHERE l.job_id IS NULL;
+-- test: every posting has its structured fields filled (extracted_by is set)
+SELECT job_id, company, title FROM postings_raw WHERE TRIM(COALESCE(extracted_by, '')) = '';
 
--- test: LLM categories use the agreed lists
-SELECT job_id, role_family, domain, contract_type FROM llm_raw
+-- test: extracted categories use the agreed lists
+SELECT job_id, role_family, domain, contract_type FROM postings_raw
 WHERE role_family NOT IN ('data science/ML', 'data analysis', 'business intelligence/reporting', 'risk/quant/credit',
                           'data engineering', 'clinical/health data', 'consulting/strategy', 'finance/controlling',
                           'operations/supply chain', 'marketing/product analytics', 'other')
