@@ -2,10 +2,12 @@
  * Job-market analytics — pipeline inside the "Internship tracker 2027" Google Sheet.
  *
  * What it does
- *   1. extractNewPostings(): sends the full text of each posting in "Postings dataset"
- *      to the Claude API and writes structured fields to the "LLM extraction" tab.
- *   2. sendWeeklyStats(): computes weekly statistics from the tracker and sends them
+ *   1. sendWeeklyStats(): computes weekly statistics from the tracker and sends them
  *      to Katy's Telegram bot.
+ *   2. extractNewPostings() (off by default, see USE_API): sends the full text of each posting
+ *      in "Postings dataset" that has no extracted fields yet to the Claude API and writes the
+ *      fields into the same row. Since Dec 2026 the fields are filled by Claude during the weekly
+ *      collection instead, so the pipeline has no API cost.
  *
  * Secrets live in Project Settings → Script Properties (never in this code):
  *   TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, ANTHROPIC_API_KEY
@@ -14,13 +16,16 @@
 // ---------- settings ----------
 const DATASET_SHEET = 'Postings dataset';
 const APPS_SHEET = 'Applications';
-const LLM_SHEET = 'LLM extraction';
+const LLM_SHEET = 'LLM extraction';   // hidden archive of the API runs of Dec 2026 (cost per row)
 const SCREEN_SHEET = 'Screening';
 const MODEL = 'claude-haiku-5-5';
 const PRICE_IN = 0.10 / 1e6;   // USD per input token (Haiku 5.5, prompts <= 100K tokens)
 const PRICE_OUT = 0.50 / 1e6;  // USD per output token
 const MAX_PER_RUN = 30;        // Apps Script runs are limited to ~6 minutes
 const BUDGET_USD = 5;          // balance topped up in Claude Console
+// Since Dec 2026 the fields are filled by Claude in the weekly collection task (no API cost).
+// Set to true to let the Apps Script triggers call the Claude API again.
+const USE_API = false;
 
 const FIELDS = [
   'work_mode', 'office_days_per_week', 'schedule', 'hours_per_week',
@@ -32,8 +37,6 @@ const FIELDS = [
   'tools_required', 'tools_nice', 'methods', 'genai_mentioned',
   'domain', 'role_family'
 ];
-const LLM_HEADER = ['job_id', 'model', 'prompt_version', 'extracted_at'].concat(FIELDS)
-  .concat(['input_tokens', 'output_tokens', 'cost_usd', 'raw_json']);
 const PROMPT_VERSION = 'v2.1-2026-12-03';  // v2.1: rimborso spese counts as pay
 
 const SYSTEM_PROMPT = [
@@ -167,39 +170,41 @@ function callClaude_(text) {
   return { json: json, raw: out, usage: body.usage };
 }
 
-// ---------- 1. LLM extraction ----------
+// ---------- 1. LLM extraction (optional, USE_API) ----------
+// Fills the FIELDS columns, extracted_by and extracted_on of every posting that has text but no
+// extracted_by yet. Each call's cost is added to the API_SPEND_USD script property.
 function extractNewPostings() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let llm = ss.getSheetByName(LLM_SHEET);
-  if (!llm) {
-    llm = ss.insertSheet(LLM_SHEET);
-    llm.appendRow(LLM_HEADER);
-    llm.setFrozenRows(1);
-    llm.getRange(1, 1, 1, LLM_HEADER.length).setFontWeight('bold');
+  if (!USE_API) { console.log('USE_API is false: extraction is done in the weekly task'); return { extracted: 0, cost: 0, left: 0, errors: [] }; }
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(DATASET_SHEET);
+  const values = sh.getDataRange().getValues();
+  const header = values[0].map(String);
+  const iText = col_(header, 'full_text'), iBy = col_(header, 'extracted_by'), iOn = col_(header, 'extracted_on');
+  const iFirst = col_(header, FIELDS[0]);
+  FIELDS.forEach((k, j) => { if (header[iFirst + j] !== k) throw new Error('Column order in ' + DATASET_SHEET + ' differs from FIELDS at ' + k); });
+  const todo = [];
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][iText]).trim() && !String(values[i][iBy]).trim()) todo.push(i);
   }
-  const done = new Set(llm.getRange(1, 1, llm.getLastRow(), 1).getValues().slice(1).map(r => String(r[0])));
-
-  const ds = readTable_(DATASET_SHEET);
-  const iId = col_(ds.header, 'job_id'), iText = col_(ds.header, 'full_text');
-  const todo = ds.rows.filter(r => String(r[iText]).trim() && !done.has(String(r[iId])));
-
+  const props = PropertiesService.getScriptProperties();
   let n = 0, cost = 0, errors = [];
-  for (const r of todo.slice(0, MAX_PER_RUN)) {
+  for (const i of todo.slice(0, MAX_PER_RUN)) {
     try {
-      const out = callClaude_(String(r[iText]));
+      const out = callClaude_(String(values[i][iText]));
       const f = out.json;
-      const usd = out.usage.input_tokens * PRICE_IN + out.usage.output_tokens * PRICE_OUT;
-      const row = [String(r[iId]), MODEL, PROMPT_VERSION, new Date()].concat(FIELDS.map(k => {
+      const row = FIELDS.map(k => {
         const v = f[k];
         if (Array.isArray(v)) return v.join('; ');
         return v === null || v === undefined ? '' : v;
-      })).concat([out.usage.input_tokens, out.usage.output_tokens, Math.round(usd * 1e5) / 1e5, out.raw]);
-      llm.appendRow(row);
-      n++; cost += usd;
+      });
+      sh.getRange(i + 1, iFirst + 1, 1, FIELDS.length).setValues([row]);
+      sh.getRange(i + 1, iBy + 1, 1, 2).setValues([['Claude API (Haiku), prompt ' + PROMPT_VERSION, new Date()]]);
+      cost += out.usage.input_tokens * PRICE_IN + out.usage.output_tokens * PRICE_OUT;
+      n++;
     } catch (e) {
-      errors.push(String(r[iId]) + ': ' + e.message);
+      errors.push(String(values[i][col_(header, 'job_id')]) + ': ' + e.message);
     }
   }
+  props.setProperty('API_SPEND_USD', String((Number(props.getProperty('API_SPEND_USD')) || 0) + cost));
   const left = Math.max(todo.length - MAX_PER_RUN, 0);
   console.log('Extracted ' + n + ', cost $' + cost.toFixed(4) + ', left ' + left + ', errors ' + errors.length);
   if (errors.length) console.log(errors.join('\n'));
@@ -237,51 +242,47 @@ function buildStats_() {
   const answered = ['Screening', 'Technical interview', 'Final interview', 'Offer', 'Rejected']
     .reduce((s, k) => s + (status[k] || 0), 0);
 
-  const llm = readTable_(LLM_SHEET);
-  let spend = '';
-  if (llm.rows.length) {
-    const iAt = col_(llm.header, 'extracted_at'), iCost = col_(llm.header, 'cost_usd');
-    const week = llm.rows.filter(r => { const d = toDate_(r[iAt]); return d && d >= weekAgo; });
-    const sum = rs => rs.reduce((s, r) => s + (Number(r[iCost]) || 0), 0);
-    // earlier extraction runs are kept in archived tabs such as "LLM extraction v1"; count their cost too
-    let archived = 0;
-    SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(s => {
-      const n = s.getName();
-      if (n !== LLM_SHEET && n.indexOf(LLM_SHEET + ' v') === 0) {
-        const t = readTable_(n);
-        const ic = t.header.indexOf('cost_usd');
-        if (ic >= 0) archived += t.rows.reduce((a, r) => a + (Number(r[ic]) || 0), 0);
-      }
-    });
-    const total = sum(llm.rows) + archived;
-    spend =
-      '\n<b>Claude API</b>\n' +
-      'За неделю: $' + sum(week).toFixed(4) + ' (обработано вакансий: ' + week.length + ')\n' +
-      'Всего: $' + total.toFixed(4) + ' · остаток ≈ $' + (BUDGET_USD - total).toFixed(2) + ' из $' + BUDGET_USD + '\n';
-  }
+  // API spend: earlier runs kept their cost per row in the archived "LLM extraction" tabs,
+  // later runs (if USE_API is switched on again) add to the API_SPEND_USD script property
+  let archived = 0;
+  SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(s => {
+    if (s.getName().indexOf(LLM_SHEET) === 0) {
+      const t = readTable_(s.getName());
+      const ic = t.header.indexOf('cost_usd');
+      if (ic >= 0) archived += t.rows.reduce((a, r) => a + (Number(r[ic]) || 0), 0);
+    }
+  });
+  const spent = archived + (Number(PropertiesService.getScriptProperties().getProperty('API_SPEND_USD')) || 0);
+  const spend = '\n<b>Claude API</b>\n' + (USE_API ? 'Включён' : 'Выключен: поля заполняет Claude при выгрузке, бесплатно') +
+    '\nПотрачено всего: $' + spent.toFixed(2) + ' из $' + BUDGET_USD + '\n';
+
+  const iBy = col_(ds.header, 'extracted_by');
+  const rows = ds.rows.filter(r => String(r[iBy]).trim());
   let market = '';
-  if (llm.rows.length) {
-    const h = llm.header, rows = llm.rows;
+  if (rows.length) {
+    const h = ds.header;
     const share = (name, test) => Math.round(100 * rows.filter(r => test(String(r[col_(h, name)]))).length / rows.length);
     const pays = rows.filter(r => !['employment', 'apprenticeship'].includes(String(r[col_(h, 'contract_type')])))
       .map(r => Number(r[col_(h, 'pay_min_eur_month')])).filter(x => x > 0).sort((a, b) => a - b);
     const median = pays.length ? pays[Math.floor(pays.length / 2)] : null;
     market =
-      '\n<b>Рынок (по ' + rows.length + ' вакансиям, извлечено Claude API)</b>\n' +
+      '\n<b>Рынок (по ' + rows.length + ' вакансиям, поля извлечены Claude)</b>\n' +
       'Топ обязательных инструментов: ' + esc_(topCounts_(rows.map(r => r[col_(h, 'tools_required')]), 6).join(', ')) + '\n' +
       'Топ методов: ' + esc_(topCounts_(rows.map(r => r[col_(h, 'methods')]), 5).join(', ')) + '\n' +
       'Итальянский требуют: ' + share('italian_required', v => ['basic', 'fluent', 'native'].indexOf(v) >= 0) + '%\n' +
       'Можно через университет (упомянуто): ' + share('uni_route_mentioned', v => v === 'true' || v === 'TRUE') + '%\n' +
-      'Удалёнка или гибрид: ' + share('work_mode', v => v === 'remote' || v === 'hybrid') + '%\n' +
+      'Удалёнка или гибрид (по тексту вакансии): ' + share('work_mode', v => v === 'remote' || v === 'hybrid') + '%\n' +
       'Упоминают GenAI/LLM: ' + share('genai_mentioned', v => v === 'true' || v === 'TRUE') + '%\n' +
       'Медианная оплата стажировок (нижняя граница): ' + (median ? '€' + median + ' (указана в ' + pays.length + ')' : 'нет данных') + '\n';
   }
+  const notExtracted = ds.rows.filter(r => String(r[iText]).trim() && !String(r[iBy]).trim()).length;
 
   return '<b>📊 Поиск стажировки — неделя до ' +
     Utilities.formatDate(now, Session.getScriptTimeZone(), 'dd.MM.yyyy') + '</b>\n\n' +
     '<b>Вакансии</b>\n' +
     'В датасете: ' + total + ' (+' + newWeek + ' за неделю)\n' +
     'С полным текстом: ' + withText + ' из ' + total + '\n' +
+    (notExtracted ? '⚠️ Без извлечённых полей: ' + notExtracted + '\n' : '') +
     'Приоритет A (лист Screening): ' + priA + '\n\n' +
     '<b>Отклики</b>\n' +
     'Отправлено всего: ' + sent + ' (за неделю: ' + appliedWeek + ')\n' +
@@ -294,14 +295,15 @@ function buildStats_() {
 }
 
 function sendWeeklyStats() {
-  // first extract fields from this week's new texts, so the market block is up to date
+  // with USE_API on, first extract fields from this week's new texts
   let r = { left: 0 };
-  try { r = extractNewPostings(); } catch (e) { console.log('Extraction before stats failed: ' + e.message); }
+  if (USE_API) { try { r = extractNewPostings(); } catch (e) { console.log('Extraction before stats failed: ' + e.message); } }
   sendTelegram_(buildStats_() + (r.left ? '\n(ещё ' + r.left + ' вакансий ждут извлечения, обработаются утром)' : ''));
 }
 
 // ---------- scheduled job: extraction, then stats on Thursdays ----------
 function dailyJob() {
+  if (!USE_API) return;  // nothing to do: the fields are filled during the weekly collection
   const r = extractNewPostings();
   if (r.errors.length) {
     sendTelegram_('⚠️ Извлечение: ' + r.errors.length + ' ошибок. Первая: ' + esc_(r.errors[0]).slice(0, 300));
