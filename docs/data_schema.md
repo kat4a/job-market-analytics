@@ -2,13 +2,11 @@
 
 The tracker is a Google Sheet with three layers, joined on `job_id`:
 
-1. **Postings dataset**: what the company published. I add nothing here.
+1. **Postings dataset**: one row per posting. What the company published, plus 28 structured fields that Claude reads from the posting text (pay, contract type, language requirements, tools…). No decisions of mine here.
 2. **Screening**: my decision about each posting (priority, or skip with a reason).
 3. **Applications**: what I did and what happened, only for postings I apply to.
 
-A fourth tab, **LLM extraction**, holds structured fields that the Claude API extracts from the posting text. It is the single source for posting fields such as pay, contract type and language requirements.
-
-## `Postings dataset` (one row per posting, company data only)
+## `Postings dataset` (one row per posting)
 
 | Column | Meaning |
 |---|---|
@@ -22,7 +20,9 @@ A fourth tab, **LLM extraction**, holds structured fields that the Claude API ex
 | `company_size` | As shown on LinkedIn, if collected |
 | `posting_language` | Language of the posting text |
 | `notes` | Collection notes (e.g. "closed when checked") |
-| `full_text` | Full posting text |
+| 28 structured fields | Read from `full_text`; listed below |
+| `extracted_by`, `extracted_on` | Who filled the structured fields and when |
+| `full_text` | Full posting text (last column) |
 
 ## `Screening` (one row per posting)
 
@@ -50,12 +50,10 @@ A fourth tab, **LLM extraction**, holds structured fields that the Claude API ex
 | `visa_question_answer`, `application_language`, `time_spent_min` | Application details |
 | `first_response_date`, `response_type`, `interview_stages` | Outcome |
 
-## `LLM extraction` (one row per posting processed by the Claude API)
+## Structured fields (columns of `Postings dataset`)
 
 | Column | Meaning |
 |---|---|
-| `job_id` | Key to `Postings dataset` |
-| `model`, `prompt_version`, `extracted_at` | Model, prompt version and timestamp |
 | `work_mode`, `office_days_per_week` | on-site / hybrid / remote / not stated; office days for hybrid |
 | `schedule`, `hours_per_week` | full-time / part-time; hours |
 | `contract_type` | curricular / extracurricular / either / apprenticeship / employment / not stated |
@@ -68,10 +66,11 @@ A fourth tab, **LLM extraction**, holds structured fields that the Claude API ex
 | `tools_required`, `tools_nice`, `methods` | Lists separated by "; " |
 | `genai_mentioned` | TRUE if the posting mentions generative AI or LLMs |
 | `domain`, `role_family` | One value each from fixed lists (see the prompt in `Code.gs`) |
-| `input_tokens`, `output_tokens`, `cost_usd` | Usage and cost of the call |
-| `raw_json` | Raw model output, kept for auditing |
 
-Older extraction runs are kept in hidden tabs (`LLM extraction v1`), and their cost is still counted in the spend total.
+### Who fills the fields
+
+- **3 Dec 2026, first 99 postings:** the Claude API (Haiku) through Apps Script, prompt v2 (`extracted_by` = "Claude API (Haiku), prompt v2-2026-12-03"). Total API cost of all runs: about $0.14. Those runs, with tokens, cost and raw model output per posting, are kept in the hidden tabs `LLM extraction` and `LLM extraction v1`.
+- **From then on:** Claude fills the fields during the weekly collection task, by the same rules as the prompt in `Code.gs` (`extracted_by` = "Claude, weekly collection"). This costs nothing extra. The API path stays in the code behind a switch (`USE_API = false`).
 
 ### Known extraction issues and manual fixes
 
