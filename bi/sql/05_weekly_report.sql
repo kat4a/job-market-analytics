@@ -42,10 +42,18 @@ FROM postings
 WHERE applied = 1
 GROUP BY tailoring_level;
 
--- report: Pay by role family (with_pay = postings where pay is stated)
+-- report: Pay by role family, internships only (with_pay = postings where pay is stated; lower end of the range)
 SELECT role_family,
-       COUNT(pay_eur_month)      AS with_pay,
-       ROUND(AVG(pay_eur_month)) AS avg_pay_eur_month
+       COUNT(pay_min_eur_month)      AS with_pay,
+       ROUND(AVG(pay_min_eur_month)) AS avg_pay_min_eur_month
 FROM postings
+WHERE contract_type NOT IN ('employment', 'apprenticeship')   -- internships only
 GROUP BY role_family
-ORDER BY avg_pay_eur_month DESC;
+HAVING COUNT(pay_min_eur_month) > 0
+ORDER BY avg_pay_min_eur_month DESC;
+
+-- report: Not screened yet (add a priority in the Screening tab)
+SELECT job_id, company, title
+FROM postings
+WHERE priority IS NULL
+ORDER BY date_seen;
