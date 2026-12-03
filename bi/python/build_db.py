@@ -4,8 +4,8 @@ Usage:
     python python/build_db.py data/
 
 Input: a folder with CSV exports of the tracker tabs (File -> Download -> CSV in Google Sheets):
-postings.csv ("Postings dataset"), screening.csv ("Screening"), applications.csv ("Applications")
-and llm.csv ("LLM extraction"). Output: jobs.db, out/<metric>.csv, out/dashboard.html (full) and out/dashboard_public.html
+postings.csv ("Postings dataset", without the full_text column), screening.csv ("Screening") and
+applications.csv ("Applications"). Output: jobs.db, out/<metric>.csv, out/dashboard.html (full) and out/dashboard_public.html
 (market view without personal application data), out/weekly_report.txt (weekly to-do report).
 The script exits with code 1 if any data-quality test fails.
 """
@@ -27,18 +27,19 @@ OUT = ROOT / "out"
 # Each tab is exported to data/<name>.csv with the sheet's own headers; only these columns are loaded.
 TABLES = {
     "postings_raw": ("postings.csv", ["job_id", "source", "date_seen", "posted_ago_when_seen", "applicants",
-                                      "company", "title", "location", "company_size", "posting_language"]),
+                                      "company", "title", "location", "company_size", "posting_language",
+                                      "work_mode", "schedule", "hours_per_week", "contract_type",
+                                      "uni_route_mentioned", "thesis_possible", "hiring_after_mentioned",
+                                      "duration_months", "application_deadline", "pay_min_eur_month",
+                                      "pay_max_eur_month", "pay_basis", "meal_eur_day", "eligibility",
+                                      "degree_level", "degree_fields", "italian_required", "english_required",
+                                      "tools_required", "tools_nice", "methods", "genai_mentioned", "domain",
+                                      "role_family", "extracted_by", "extracted_on"]),
     "screening_raw": ("screening.csv", ["job_id", "priority", "reason", "screened_on", "source"]),
     "applications_raw": ("applications.csv", ["job_id", "Company", "Role", "Status", "Date applied",
                                               "tailoring_level", "time_spent_min"]),
-    "llm_raw": ("llm.csv", ["job_id", "prompt_version", "work_mode", "schedule", "hours_per_week", "contract_type",
-                            "uni_route_mentioned", "thesis_possible", "hiring_after_mentioned", "duration_months",
-                            "application_deadline", "pay_min_eur_month", "pay_max_eur_month", "pay_basis",
-                            "meal_eur_day", "eligibility", "degree_level", "degree_fields", "italian_required",
-                            "english_required", "tools_required", "tools_nice", "methods", "genai_mentioned",
-                            "domain", "role_family"]),
 }
-# "; "-separated lists in llm_raw that are split into the long table posting_terms
+# "; "-separated lists in postings_raw that are split into the long table posting_terms
 TERM_COLUMNS = {"tools_required": "tool_required", "tools_nice": "tool_nice", "methods": "method",
                 "degree_fields": "degree_field"}
 
@@ -73,7 +74,7 @@ def load(con, data_dir):
         con.executemany(f"INSERT INTO {table} VALUES ({','.join('?' * len(columns))})", rows)
         counts[table] = len(rows)
     terms = []
-    for job_id, *values in con.execute(f"SELECT job_id, {', '.join(TERM_COLUMNS)} FROM llm_raw"):
+    for job_id, *values in con.execute(f"SELECT job_id, {', '.join(TERM_COLUMNS)} FROM postings_raw"):
         for value, kind in zip(values, TERM_COLUMNS.values()):
             for term in {t.strip() for t in (value or "").split(";") if t.strip()}:
                 terms.append((job_id, kind, term))
