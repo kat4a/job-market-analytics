@@ -1,10 +1,11 @@
 """Build the SQLite database, run data-quality tests and metrics, and render a dashboard.
 
 Usage:
-    python python/build_db.py data/postings.csv
+    python python/build_db.py data/
 
-Input: a CSV export of the "Postings dataset" tab (File -> Download -> CSV in Google Sheets,
-or the export used in this repo). Output: jobs.db, out/<metric>.csv, out/dashboard.html (full) and out/dashboard_public.html
+Input: a folder with CSV exports of the tracker tabs (File -> Download -> CSV in Google Sheets):
+postings.csv ("Postings dataset"), screening.csv ("Screening"), applications.csv ("Applications")
+and llm.csv ("LLM extraction"). Output: jobs.db, out/<metric>.csv, out/dashboard.html (full) and out/dashboard_public.html
 (market view without personal application data), out/weekly_report.txt (weekly to-do report).
 The script exits with code 1 if any data-quality test fails.
 """
@@ -23,13 +24,23 @@ import matplotlib.pyplot as plt  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 SQL = ROOT / "sql"
 OUT = ROOT / "out"
-COLUMNS = [
-    "job_id", "date_seen", "posted_ago_when_seen", "applicants", "company", "title", "location",
-    "work_mode", "contract_type", "uni_route_mentioned", "pay_eur_month", "italian_required",
-    "priority", "applied", "date_applied", "response", "tailoring_level",
-]
-# Columns of the Applications tab export (headers as in the sheet)
-APP_COLUMNS = ["job_id", "Company", "Role", "Status", "Date applied"]
+# Each tab is exported to data/<name>.csv with the sheet's own headers; only these columns are loaded.
+TABLES = {
+    "postings_raw": ("postings.csv", ["job_id", "source", "date_seen", "posted_ago_when_seen", "applicants",
+                                      "company", "title", "location", "company_size", "posting_language"]),
+    "screening_raw": ("screening.csv", ["job_id", "priority", "reason", "screened_on", "source"]),
+    "applications_raw": ("applications.csv", ["job_id", "Company", "Role", "Status", "Date applied",
+                                              "tailoring_level", "time_spent_min"]),
+    "llm_raw": ("llm.csv", ["job_id", "prompt_version", "work_mode", "schedule", "hours_per_week", "contract_type",
+                            "uni_route_mentioned", "thesis_possible", "hiring_after_mentioned", "duration_months",
+                            "application_deadline", "pay_min_eur_month", "pay_max_eur_month", "pay_basis",
+                            "meal_eur_day", "eligibility", "degree_level", "degree_fields", "italian_required",
+                            "english_required", "tools_required", "tools_nice", "methods", "genai_mentioned",
+                            "domain", "role_family"]),
+}
+# "; "-separated lists in llm_raw that are split into the long table posting_terms
+TERM_COLUMNS = {"tools_required": "tool_required", "tools_nice": "tool_nice", "methods": "method",
+                "degree_fields": "degree_field"}
 
 
 def split_blocks(text, marker):
@@ -47,19 +58,28 @@ def split_blocks(text, marker):
     return blocks
 
 
-def load(con, csv_path):
+def load(con, data_dir):
+    """Load every tab export from data_dir into its raw table, then build the long term table and the clean view."""
     con.executescript((SQL / "01_schema.sql").read_text())
-    with open(csv_path, newline="", encoding="utf-8") as f:
-        rows = [[r.get(c, "") for c in COLUMNS] for r in csv.DictReader(f)]
-    con.executemany(f"INSERT INTO postings_raw VALUES ({','.join('?' * len(COLUMNS))})", rows)
-    # The Applications tab export sits next to the postings export: data/applications.csv
-    app_path = Path(csv_path).with_name("applications.csv")
-    if app_path.exists():
-        with open(app_path, newline="", encoding="utf-8") as f:
-            apps = [[r.get(c, "") for c in APP_COLUMNS] for r in csv.DictReader(f)]
-        con.executemany("INSERT INTO applications_raw VALUES (?, ?, ?, ?, ?)", apps)
+    counts = {}
+    for table, (file_name, columns) in TABLES.items():
+        path = Path(data_dir) / file_name
+        if not path.exists():
+            counts[table] = 0
+            continue
+        with open(path, newline="", encoding="utf-8") as f:
+            rows = [[(r.get(c) or "").strip() for c in columns] for r in csv.DictReader(f)]
+        rows = [r for r in rows if any(r)]
+        con.executemany(f"INSERT INTO {table} VALUES ({','.join('?' * len(columns))})", rows)
+        counts[table] = len(rows)
+    terms = []
+    for job_id, *values in con.execute(f"SELECT job_id, {', '.join(TERM_COLUMNS)} FROM llm_raw"):
+        for value, kind in zip(values, TERM_COLUMNS.values()):
+            for term in {t.strip() for t in (value or "").split(";") if t.strip()}:
+                terms.append((job_id, kind, term))
+    con.executemany("INSERT INTO posting_terms VALUES (?, ?, ?)", terms)
     con.executescript((SQL / "02_clean.sql").read_text())
-    return len(rows)
+    return counts
 
 
 def run_tests(con):
@@ -125,8 +145,12 @@ def dashboard(results, n_tests_failed, public=False):
     k = dict(zip(kc, kr[0]))
     charts = []
     for name, title in [("by_role_family", "Postings by role family"),
+                        ("top_tools_required", "Most required tools"),
+                        ("top_methods", "Most requested methods"),
+                        ("by_domain", "Industry"),
                         ("by_city", "Postings by city"),
                         ("by_work_mode", "Work mode"),
+                        ("by_contract_type", "Curricular or extracurricular"),
                         ("posting_age", "Posting age when first seen")] + ([] if public else [("funnel", "My funnel")]):
         cols, rows = results[name]
         labels = [str(r[0]).split(" ", 1)[1] if name == "posting_age" else str(r[0]) for r in rows]
@@ -135,15 +159,18 @@ def dashboard(results, n_tests_failed, public=False):
     tiles = "".join(
         f'<div class="tile"><b>{v}</b><span>{label}</span></div>'
         for label, v in [("postings", k["postings"]), ("companies", k["companies"]),
-                         ("% hybrid or remote", k["pct_hybrid_or_remote"])]
-        + ([] if public else [("priority A", k["priority_a"]), ("applications", k["applications"]),
+                         ("% hybrid or remote", k["pct_hybrid_or_remote"]),
+                         ("% ask for Italian", k["pct_italian_asked"]),
+                         ("% written in Italian", k["pct_written_in_italian"]), ("% mention GenAI", k["pct_genai"])]
+        + ([] if public else [("priority A", k["priority_a"]), ("shortlisted", k["shortlisted"]),
+                              ("applications", k["applications"]),
                               ("responses", k["responses"])])
     )
     tests = "all data-quality tests passed" if n_tests_failed == 0 else f"{n_tests_failed} data-quality tests failed"
     html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Internship market dashboard</title>
 <style>body{{font-family:Arial,sans-serif;margin:24px;color:#222}}h1{{font-size:20px}}
 .tiles{{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}}.tile{{border:1px solid #ddd;border-radius:6px;padding:10px 14px;min-width:110px}}
-.tile b{{display:block;font-size:22px}}.tile span{{font-size:12px;color:#666}}.grid{{display:flex;flex-wrap:wrap;gap:16px}}
+.tile b{{display:block;font-size:22px}}.tile span{{font-size:12px;color:#666}}.grid{{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start}}
 .grid img{{max-width:480px;border:1px solid #eee;border-radius:6px}}.note{{font-size:12px;color:#666}}</style></head><body>
 <h1>Data internships in Italy: postings I collected</h1>
 <p class="note">Built from SQL views over a SQLite database; {tests}.</p>
@@ -153,10 +180,10 @@ def dashboard(results, n_tests_failed, public=False):
 
 
 def main():
-    csv_path = sys.argv[1] if len(sys.argv) > 1 else ROOT / "data" / "postings.csv"
+    data_dir = sys.argv[1] if len(sys.argv) > 1 else ROOT / "data"
     con = sqlite3.connect(ROOT / "jobs.db")
-    n = load(con, csv_path)
-    print(f"Loaded {n} postings")
+    counts = load(con, data_dir)
+    print("Loaded: " + ", ".join(f"{t} {n}" for t, n in counts.items()))
     print("Data-quality tests:")
     failed = run_tests(con)
     results = run_metrics(con)
