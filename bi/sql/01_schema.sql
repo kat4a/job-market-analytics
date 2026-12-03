@@ -1,10 +1,10 @@
 -- Raw tables: one per tab of the tracker, loaded as-is (all text). Every table carries job_id,
 -- the LinkedIn posting ID that links the tabs together.
 --
---   postings_raw      "Postings dataset"  what the company publishes (one row per posting seen)
+--   postings_raw      "Postings dataset"  one row per posting seen: what the company publishes, plus the
+--                                         structured fields Claude reads from the posting text
 --   screening_raw     "Screening"         our quick assessment of every posting
 --   applications_raw  "Applications"      the shortlist: status and what was done for each application
---   llm_raw           "LLM extraction"    structured fields extracted from the posting text by Claude
 
 DROP TABLE IF EXISTS postings_raw;
 CREATE TABLE postings_raw (
@@ -17,33 +17,8 @@ CREATE TABLE postings_raw (
     title                TEXT,
     location             TEXT,
     company_size         TEXT,
-    posting_language     TEXT
-);
-
-DROP TABLE IF EXISTS screening_raw;
-CREATE TABLE screening_raw (
-    job_id       TEXT,
-    priority     TEXT,
-    reason       TEXT,
-    screened_on  TEXT,
-    source       TEXT
-);
-
-DROP TABLE IF EXISTS applications_raw;
-CREATE TABLE applications_raw (
-    app_job_id        TEXT,
-    app_company       TEXT,
-    app_role          TEXT,
-    app_status        TEXT,
-    app_date_applied  TEXT,
-    tailoring_level   TEXT,
-    time_spent_min    TEXT
-);
-
-DROP TABLE IF EXISTS llm_raw;
-CREATE TABLE llm_raw (
-    job_id                  TEXT,
-    prompt_version          TEXT,
+    posting_language     TEXT,
+    -- structured fields read from the posting text (see docs/data_schema.md)
     work_mode               TEXT,
     schedule                TEXT,
     hours_per_week          TEXT,
@@ -67,10 +42,32 @@ CREATE TABLE llm_raw (
     methods                 TEXT,
     genai_mentioned         TEXT,
     domain                  TEXT,
-    role_family             TEXT
+    role_family             TEXT,
+    extracted_by            TEXT,
+    extracted_on            TEXT
 );
 
--- Long table built by build_db.py from the "; "-separated lists in llm_raw:
+DROP TABLE IF EXISTS screening_raw;
+CREATE TABLE screening_raw (
+    job_id       TEXT,
+    priority     TEXT,
+    reason       TEXT,
+    screened_on  TEXT,
+    source       TEXT
+);
+
+DROP TABLE IF EXISTS applications_raw;
+CREATE TABLE applications_raw (
+    app_job_id        TEXT,
+    app_company       TEXT,
+    app_role          TEXT,
+    app_status        TEXT,
+    app_date_applied  TEXT,
+    tailoring_level   TEXT,
+    time_spent_min    TEXT
+);
+
+-- Long table built by build_db.py from the "; "-separated lists in postings_raw:
 -- one row per posting and tool or method, so they can be counted with GROUP BY.
 DROP TABLE IF EXISTS posting_terms;
 CREATE TABLE posting_terms (
