@@ -1,31 +1,80 @@
--- Raw table: one row per posting, loaded as-is from the tracker export (all text).
+-- Raw tables: one per tab of the tracker, loaded as-is (all text). Every table carries job_id,
+-- the LinkedIn posting ID that links the tabs together.
+--
+--   postings_raw      "Postings dataset"  what the company publishes (one row per posting seen)
+--   screening_raw     "Screening"         our quick assessment of every posting
+--   applications_raw  "Applications"      the shortlist: status and what was done for each application
+--   llm_raw           "LLM extraction"    structured fields extracted from the posting text by Claude
+
 DROP TABLE IF EXISTS postings_raw;
 CREATE TABLE postings_raw (
     job_id               TEXT,
+    source               TEXT,
     date_seen            TEXT,
     posted_ago_when_seen TEXT,
     applicants           TEXT,
     company              TEXT,
     title                TEXT,
     location             TEXT,
-    work_mode            TEXT,
-    contract_type        TEXT,
-    uni_route_mentioned  TEXT,
-    pay_eur_month        TEXT,
-    italian_required     TEXT,
-    priority             TEXT,
-    applied              TEXT,
-    date_applied         TEXT,
-    response             TEXT,
-    tailoring_level      TEXT
+    company_size         TEXT,
+    posting_language     TEXT
 );
 
--- Applications tab (the shortlist and its status), loaded as-is. Linked to postings by job_id.
+DROP TABLE IF EXISTS screening_raw;
+CREATE TABLE screening_raw (
+    job_id       TEXT,
+    priority     TEXT,
+    reason       TEXT,
+    screened_on  TEXT,
+    source       TEXT
+);
+
 DROP TABLE IF EXISTS applications_raw;
 CREATE TABLE applications_raw (
     app_job_id        TEXT,
     app_company       TEXT,
     app_role          TEXT,
     app_status        TEXT,
-    app_date_applied  TEXT
+    app_date_applied  TEXT,
+    tailoring_level   TEXT,
+    time_spent_min    TEXT
+);
+
+DROP TABLE IF EXISTS llm_raw;
+CREATE TABLE llm_raw (
+    job_id                  TEXT,
+    prompt_version          TEXT,
+    work_mode               TEXT,
+    schedule                TEXT,
+    hours_per_week          TEXT,
+    contract_type           TEXT,
+    uni_route_mentioned     TEXT,
+    thesis_possible         TEXT,
+    hiring_after_mentioned  TEXT,
+    duration_months         TEXT,
+    application_deadline    TEXT,
+    pay_min_eur_month       TEXT,
+    pay_max_eur_month       TEXT,
+    pay_basis               TEXT,
+    meal_eur_day            TEXT,
+    eligibility             TEXT,
+    degree_level            TEXT,
+    degree_fields           TEXT,
+    italian_required        TEXT,
+    english_required        TEXT,
+    tools_required          TEXT,
+    tools_nice              TEXT,
+    methods                 TEXT,
+    genai_mentioned         TEXT,
+    domain                  TEXT,
+    role_family             TEXT
+);
+
+-- Long table built by build_db.py from the "; "-separated lists in llm_raw:
+-- one row per posting and tool or method, so they can be counted with GROUP BY.
+DROP TABLE IF EXISTS posting_terms;
+CREATE TABLE posting_terms (
+    job_id  TEXT,
+    kind    TEXT,   -- tool_required | tool_nice | method | degree_field
+    term    TEXT
 );
