@@ -310,6 +310,20 @@ function dailyJob() {
   }
 }
 
+// ---------- button / menu: send the current summary now ----------
+// Menu "🔧 Internship" appears when the sheet opens. A drawing on the Summary
+// sheet can also be assigned the script "sendSummaryNow" to act as a button.
+function onOpen() {
+  SpreadsheetApp.getUi().createMenu('🔧 Internship')
+    .addItem('Send summary to Telegram', 'sendSummaryNow')
+    .addToUi();
+}
+
+function sendSummaryNow() {
+  sendTelegram_('🔘 <i>Отправлено по кнопке</i>\n\n' + buildStats_());
+  SpreadsheetApp.getActiveSpreadsheet().toast('Сводка отправлена в Telegram', '✅ Готово', 5);
+}
+
 // ---------- run these once by hand ----------
 function testTelegram() {
   sendTelegram_('✅ Бот подключён к трекеру. Привет, Катя!');
